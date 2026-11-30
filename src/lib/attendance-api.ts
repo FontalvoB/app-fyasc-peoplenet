@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { getDeviceIdentity } from "./device-identity";
 import {
   ApiError,
   BASE_URL,
@@ -37,7 +38,9 @@ export type CheckKey =
   | "LOCATION_COHERENCE"
   | "LIVE_PHOTO"
   | "DYNAMIC_QR"
-  | "REQUEST_INTEGRITY";
+  | "REQUEST_INTEGRITY"
+  | "AUTHORIZED_DEVICE"
+  | "LIVENESS";
 export type CheckOutcome = "OK" | "REVIEW" | "REJECT" | "NA";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +71,46 @@ export interface AttendancePolicyDto {
   lateToleranceMinutes: number;
   maxGpsAccuracyMeters: number;
   photoRetentionDays: number;
+  requireAuthorizedDevice?: boolean;
+  requireLivenessCheck?: boolean;
+}
+
+export type LivenessChallenge = "BLINK" | "TURN_LEFT" | "TURN_RIGHT" | "SMILE";
+
+/** A result reported by the PWA, not a biometric assertion from the server. */
+export interface LivenessReport {
+  verified: boolean;
+  challengeType: LivenessChallenge;
+  score: number;
+  completedAtIso: string;
+  durationMs: number;
+}
+
+export type DeviceStatus = "PENDING" | "AUTHORIZED" | "BLOCKED";
+
+export interface DeviceStatusDto {
+  deviceFingerprint: string;
+  status: DeviceStatus | null;
+  authorized: boolean;
+  message: string;
+}
+
+export interface AttendanceDeviceDto {
+  id: number;
+  employeeId: number;
+  employeeName: string | null;
+  employeeDocument: string | null;
+  deviceFingerprint: string;
+  deviceName: string | null;
+  platform: string;
+  osInfo: string | null;
+  userAgent: string | null;
+  status: DeviceStatus;
+  registeredAt: string;
+  approvedByUserId?: number | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  lastUsedAt?: string | null;
 }
 
 export interface AuthorizedSiteDto {
@@ -129,6 +172,9 @@ export interface AttendanceRecordDto {
   reviewedAt: string | null;
   reviewJustification: string | null;
   corrections: AttendanceCorrectionDto[];
+  livenessVerified?: boolean | null;
+  livenessChallenge?: LivenessChallenge | null;
+  livenessScore?: number | null;
 }
 
 export interface AttendanceContextDto {
@@ -156,6 +202,9 @@ export interface ShiftPunchPayload {
   requestNonce: string;
   qrToken: string | null;
   photoCapturedAtIso: string | null;
+  liveness?: LivenessReport;
+  deviceFingerprint?: string;
+  deviceMeta?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -210,6 +259,8 @@ export interface FieldVisitCheckInPayload {
   channel: AttendanceChannel;
   requestNonce: string;
   notes: string | null;
+  deviceFingerprint?: string;
+  deviceMeta?: string;
 }
 
 export interface FieldVisitCheckOutBody {
@@ -420,10 +471,19 @@ export function revokeAttendanceConsent(): Promise<AttendanceConsentDto> {
   });
 }
 
-export function submitShiftPunch(
+export async function submitShiftPunch(
   payload: ShiftPunchPayload,
   photoBlob?: Blob,
 ): Promise<AttendanceRecordDto> {
+  if (!payload.deviceFingerprint) {
+    try {
+      const identity = await getDeviceIdentity();
+      payload.deviceFingerprint = identity.deviceFingerprint;
+      payload.deviceMeta = identity.deviceMeta;
+    } catch {
+      // ignore
+    }
+  }
   const formData = new FormData();
   formData.append(
     "payload",
@@ -433,6 +493,31 @@ export function submitShiftPunch(
     formData.append("photo", photoBlob, "shift-capture.jpg");
   }
   return requestMultipart<AttendanceRecordDto>("/attendance/me/punches", formData);
+}
+
+export async function registerCurrentDevice(): Promise<AttendanceDeviceDto> {
+  const identity = await getDeviceIdentity();
+  return requestJson<AttendanceDeviceDto>("/attendance/me/devices/register", {
+    method: "POST",
+    body: {
+      deviceFingerprint: identity.deviceFingerprint,
+      deviceName: identity.deviceName,
+      platform: identity.platform,
+      osInfo: identity.osInfo,
+      userAgent: identity.userAgent,
+    },
+  });
+}
+
+export async function getCurrentDeviceStatus(): Promise<DeviceStatusDto> {
+  const identity = await getDeviceIdentity();
+  return requestJson<DeviceStatusDto>(
+    `/attendance/me/devices/status?fingerprint=${encodeURIComponent(identity.deviceFingerprint)}`,
+  );
+}
+
+export function getMyRegisteredDevices(): Promise<AttendanceDeviceDto[]> {
+  return requestJson<AttendanceDeviceDto[]>("/attendance/me/devices");
 }
 
 export function getMyPunches(days = 14, signal?: AbortSignal): Promise<AttendanceRecordDto[]> {
@@ -452,10 +537,19 @@ export function getMyRoutes(dateIso?: string, signal?: AbortSignal): Promise<Fie
   return requestJson<FieldRouteDto[]>(`/attendance/field/my-routes${query}`, { signal });
 }
 
-export function checkInFieldVisit(
+export async function checkInFieldVisit(
   payload: FieldVisitCheckInPayload,
   photoBlob: Blob,
 ): Promise<FieldVisitDto> {
+  if (!payload.deviceFingerprint) {
+    try {
+      const identity = await getDeviceIdentity();
+      payload.deviceFingerprint = identity.deviceFingerprint;
+      payload.deviceMeta = identity.deviceMeta;
+    } catch {
+      // ignore
+    }
+  }
   const formData = new FormData();
   formData.append(
     "payload",

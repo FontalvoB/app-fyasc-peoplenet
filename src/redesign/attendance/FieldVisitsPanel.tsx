@@ -310,15 +310,15 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
 
   const handleConfirmCheckOut = async () => {
     if (checkoutVisitId == null) return;
-    const currentGps = (await refreshGps()) ?? gps;
-    if (!currentGps) {
-      setCheckoutError("Necesitamos tu lectura GPS actual para cerrar la visita.");
-      return;
-    }
-
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
+      const currentGps = gps ?? (await refreshGps());
+      if (!currentGps) {
+        setCheckoutError("No pudimos obtener tu ubicación GPS. Verifica que el GPS esté activo e inténtalo de nuevo.");
+        return;
+      }
+
       const closed = await checkOutFieldVisit(checkoutVisitId, {
         latitude: currentGps.point.lat,
         longitude: currentGps.point.lng,
@@ -339,7 +339,7 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
 
   return (
     <div className="pn-field-visits">
-      <div className="pn-panel pn-toolbar">
+      <div className="pn-panel pn-toolbar padded">
         <Tabs
           items={["Mi Ruta del Día", "Visita Libre"]}
           value={subTab}
@@ -348,9 +348,6 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
             setLatestReceipt(null);
           }}
         />
-        <Button secondary disabled={gpsLoading} onClick={() => void refreshGps()}>
-          <Icon name="my_location" size={17} /> {gpsLoading ? "Actualizando GPS…" : "Actualizar GPS"}
-        </Button>
       </div>
 
       {gpsError && (
@@ -363,44 +360,7 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
         <AttendanceReceipt visit={latestReceipt} onBack={() => setLatestReceipt(null)} />
       )}
 
-      {checkoutVisitId != null && (
-        <section className="pn-panel pn-field-checkout-card" aria-label="Cerrar visita">
-          <h3>Cerrar visita (Check-out)</h3>
-          <p className="small-muted">
-            Opcionalmente añade una nota de cierre; tomaremos tu ubicación GPS actual.
-          </p>
-          <label>
-            Notas de cierre (opcional)
-            <textarea
-              rows={2}
-              value={checkoutNotes}
-              onChange={(e) => setCheckoutNotes(e.target.value)}
-              placeholder="Ej: Cierre exitoso, radicación recibida…"
-            />
-          </label>
-          {checkoutError && (
-            <p className="pn-info" role="alert" style={{ color: "var(--pn-danger)" }}>
-              {checkoutError}
-            </p>
-          )}
-          <div className="pn-step-actions">
-            <Button
-              secondary
-              disabled={checkoutBusy}
-              onClick={() => {
-                setCheckoutVisitId(null);
-                setCheckoutError(null);
-              }}
-            >
-              Cancelar
-            </Button>
-            <Button disabled={checkoutBusy} onClick={() => void handleConfirmCheckOut()}>
-              <Icon name="task_alt" size={18} />
-              {checkoutBusy ? "Cerrando visita…" : "Confirmar Check-out"}
-            </Button>
-          </div>
-        </section>
-      )}
+
 
       {subTab === "Mi Ruta del Día" ? (
         <section className="pn-panel pn-field-route-panel">
@@ -423,6 +383,24 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
             </div>
           ) : (
             <>
+              <div className="pn-step-title-row">
+                <div>
+                  <span className="pn-eyebrow">RECORRIDO EN CAMPO</span>
+                  <h2>Mapa de paradas</h2>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  {gps && (
+                    <span className="pn-badge blue" title={`Precisión: ±${gps.accuracyMeters} m`}>
+                      <i />
+                      GPS ±{gps.accuracyMeters}m
+                    </span>
+                  )}
+                  <Button secondary disabled={gpsLoading} onClick={() => void refreshGps()}>
+                    <Icon name="my_location" size={17} />
+                    {gpsLoading ? "Ubicando…" : "Actualizar GPS"}
+                  </Button>
+                </div>
+              </div>
               <GeoMap
                 center={mapCenter}
                 markers={routeMarkers}
@@ -516,12 +494,21 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
                               {stop.status === "CHECKED_IN" && stop.visitId != null && (
                                 <Button
                                   onClick={() => {
-                                    setCheckoutVisitId(stop.visitId);
-                                    setCheckoutNotes("");
-                                    setCheckoutError(null);
+                                    if (checkoutVisitId === stop.visitId) {
+                                      setCheckoutVisitId(null);
+                                    } else {
+                                      setActiveStop(null);
+                                      setCheckoutVisitId(stop.visitId);
+                                      setCheckoutNotes("");
+                                      setCheckoutError(null);
+                                      if (!gps) void refreshGps();
+                                    }
                                   }}
                                 >
-                                  <Icon name="task_alt" size={17} /> Cerrar visita (Check-out)
+                                  <Icon name="task_alt" size={17} />{" "}
+                                  {checkoutVisitId === stop.visitId
+                                    ? "Ocultar cierre"
+                                    : "Cerrar visita (Check-out)"}
                                 </Button>
                               )}
                               {stop.visitId != null && (
@@ -558,13 +545,14 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
                                   />
                                 )}
 
-                                <label>
-                                  Notas de la visita (opcional)
+                                <label className="pn-field-group">
+                                  <span className="pn-field-label">Notas de la visita (opcional)</span>
                                   <textarea
-                                    rows={2}
+                                    className="pn-textarea"
+                                    rows={3}
                                     value={stopNotes}
                                     onChange={(e) => setStopNotes(e.target.value)}
-                                    placeholder="Ej: Reunión en recepción…"
+                                    placeholder="Ej: Reunión en recepción, persona de contacto…"
                                   />
                                 </label>
 
@@ -596,6 +584,59 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
                                 </div>
                               </div>
                             )}
+
+                            {checkoutVisitId === stop.visitId && (
+                              <div className="pn-stop-checkin-drawer">
+                                <h3>Cerrar visita (Check-out)</h3>
+                                <p className="small-muted">
+                                  {gps
+                                    ? `GPS actual: ±${gps.accuracyMeters} m · Tomaremos tu ubicación para el cierre.`
+                                    : "Leyendo ubicación GPS…"}
+                                </p>
+
+                                <label className="pn-field-group">
+                                  <span className="pn-field-label">Notas de cierre (opcional)</span>
+                                  <textarea
+                                    className="pn-textarea"
+                                    rows={3}
+                                    value={checkoutNotes}
+                                    onChange={(e) => setCheckoutNotes(e.target.value)}
+                                    placeholder="Ej: Cierre exitoso, radicación recibida…"
+                                    disabled={checkoutBusy}
+                                  />
+                                </label>
+
+                                {checkoutError && (
+                                  <p
+                                    className="pn-info"
+                                    role="alert"
+                                    style={{ color: "var(--pn-danger)" }}
+                                  >
+                                    {checkoutError}
+                                  </p>
+                                )}
+
+                                <div className="pn-step-actions">
+                                  <Button
+                                    secondary
+                                    disabled={checkoutBusy}
+                                    onClick={() => {
+                                      setCheckoutVisitId(null);
+                                      setCheckoutError(null);
+                                    }}
+                                  >
+                                    Cancelar
+                                  </Button>
+                                  <Button
+                                    disabled={checkoutBusy}
+                                    onClick={() => void handleConfirmCheckOut()}
+                                  >
+                                    <Icon name="task_alt" size={18} />
+                                    {checkoutBusy ? "Cerrando visita…" : "Confirmar Check-out"}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
                           </article>
                         );
                       })}
@@ -617,29 +658,32 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
               </div>
             ) : (
               <form className="pn-form" onSubmit={handleSubmitFreeVisit}>
-                <label>
-                  Nombre del cliente o punto visitado
+                <label className="pn-field-group">
+                  <span className="pn-field-label">Nombre del cliente o punto visitado</span>
                   <input
                     required
+                    className="pn-input"
                     value={freeClientName}
                     onChange={(e) => setFreeClientName(e.target.value)}
                     placeholder="Ej: Colegio San Patricio"
                     disabled={freeSubmitting}
                   />
                 </label>
-                <label>
-                  Dirección (opcional)
+                <label className="pn-field-group">
+                  <span className="pn-field-label">Dirección (opcional)</span>
                   <input
+                    className="pn-input"
                     value={freeAddress}
                     onChange={(e) => setFreeAddress(e.target.value)}
                     placeholder="Ej: Cra 15 # 120-10"
                     disabled={freeSubmitting}
                   />
                 </label>
-                <label>
-                  Notas de la visita (opcional)
+                <label className="pn-field-group">
+                  <span className="pn-field-label">Notas de la visita (opcional)</span>
                   <textarea
-                    rows={2}
+                    className="pn-textarea"
+                    rows={3}
                     value={freeNotes}
                     onChange={(e) => setFreeNotes(e.target.value)}
                     placeholder="Motivo o contacto de la visita…"
@@ -647,7 +691,17 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
                   />
                 </label>
 
-                <div className="pn-gps-inline">
+                <div
+                  className="pn-gps-inline"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "10px",
+                    width: "100%",
+                  }}
+                >
                   <span>
                     <Icon name="my_location" size={17} />{" "}
                     {gps
@@ -656,6 +710,15 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
                         ? "Obteniendo GPS…"
                         : "Sin lectura GPS"}
                   </span>
+                  <Button
+                    type="button"
+                    secondary
+                    disabled={gpsLoading}
+                    onClick={() => void refreshGps()}
+                  >
+                    <Icon name="my_location" size={15} />
+                    {gpsLoading ? "Ubicando…" : "Actualizar GPS"}
+                  </Button>
                 </div>
 
                 {gps && (
@@ -713,25 +776,74 @@ export function FieldVisitsPanel({ context, onVisitActivity }: FieldVisitsPanelP
               <h2>Visitas libres abiertas hoy</h2>
               <div className="pn-attendance-list">
                 {openFreeVisitsToday.map((visit) => (
-                  <div key={visit.id} className="pn-attendance-row static">
-                    <span className="pn-attendance-row-icon">
-                      <Icon name="explore" size={20} />
-                    </span>
-                    <div className="pn-attendance-row-body">
-                      <strong>{visit.clientName}</strong>
-                      <small>Check-in: {formatIsoDateTime(visit.checkinTimestamp)}</small>
-                      <span className="pn-attendance-row-meta">{visit.receiptCode}</span>
+                  <div key={visit.id} className="pn-attendance-row static" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", width: "100%", flexWrap: "wrap" }}>
+                      <span className="pn-attendance-row-icon">
+                        <Icon name="explore" size={20} />
+                      </span>
+                      <div className="pn-attendance-row-body" style={{ flex: 1, minWidth: "160px" }}>
+                        <strong>{visit.clientName}</strong>
+                        <small>Check-in: {formatIsoDateTime(visit.checkinTimestamp)}</small>
+                        <span className="pn-attendance-row-meta">{visit.receiptCode}</span>
+                      </div>
+                      <Button
+                        secondary
+                        onClick={() => {
+                          setCheckoutVisitId(checkoutVisitId === visit.id ? null : visit.id);
+                          setCheckoutNotes("");
+                          setCheckoutError(null);
+                          if (!gps) void refreshGps();
+                        }}
+                      >
+                        {checkoutVisitId === visit.id ? "Ocultar cierre" : "Cerrar visita (Check-out)"}
+                      </Button>
                     </div>
-                    <Button
-                      secondary
-                      onClick={() => {
-                        setCheckoutVisitId(visit.id);
-                        setCheckoutNotes("");
-                        setCheckoutError(null);
-                      }}
-                    >
-                      Cerrar visita (Check-out)
-                    </Button>
+
+                    {checkoutVisitId === visit.id && (
+                      <div className="pn-stop-checkin-drawer" style={{ marginTop: "14px" }}>
+                        <h3>Cerrar visita (Check-out)</h3>
+                        <p className="small-muted">
+                          {gps
+                            ? `GPS actual: ±${gps.accuracyMeters} m · Tomaremos tu ubicación para el cierre.`
+                            : "Leyendo ubicación GPS…"}
+                        </p>
+                        <label className="pn-field-group">
+                          <span className="pn-field-label">Notas de cierre (opcional)</span>
+                          <textarea
+                            className="pn-textarea"
+                            rows={3}
+                            value={checkoutNotes}
+                            onChange={(e) => setCheckoutNotes(e.target.value)}
+                            placeholder="Ej: Cierre exitoso, radicación recibida…"
+                            disabled={checkoutBusy}
+                          />
+                        </label>
+                        {checkoutError && (
+                          <p className="pn-info" role="alert" style={{ color: "var(--pn-danger)" }}>
+                            {checkoutError}
+                          </p>
+                        )}
+                        <div className="pn-step-actions">
+                          <Button
+                            secondary
+                            disabled={checkoutBusy}
+                            onClick={() => {
+                              setCheckoutVisitId(null);
+                              setCheckoutError(null);
+                            }}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            disabled={checkoutBusy}
+                            onClick={() => void handleConfirmCheckOut()}
+                          >
+                            <Icon name="task_alt" size={18} />
+                            {checkoutBusy ? "Cerrando visita…" : "Confirmar Check-out"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

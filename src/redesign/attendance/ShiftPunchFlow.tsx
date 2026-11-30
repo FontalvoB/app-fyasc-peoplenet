@@ -14,6 +14,8 @@ import {
   LiveCameraCapture,
   type LiveCameraCaptureResult,
 } from "../components/LiveCameraCapture";
+import { LivenessCameraCapture } from "../components/LivenessCameraCapture";
+import type { LivenessReport } from "../../lib/attendance-api";
 import { QrScannerModal } from "../components/QrScannerModal";
 import { Button, Icon, LoadingNote } from "../shared";
 import { AttendanceReceipt } from "./AttendanceReceipt";
@@ -49,7 +51,7 @@ export function ShiftPunchFlow({
   const [qrToken, setQrToken] = useState<string | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
 
-  const [photo, setPhoto] = useState<LiveCameraCaptureResult | null>(null);
+  const [photo, setPhoto] = useState<(LiveCameraCaptureResult & { liveness?: LivenessReport }) | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -73,7 +75,9 @@ export function ShiftPunchFlow({
   }, [gps, context.authorizedSites]);
 
   const requiresQr = Boolean(nearest?.site.requireDynamicQr);
-  const requiresPhoto = context.policy.requireLivePhotoShift;
+  const requiresLiveness = context.policy.requireLivenessCheck === true;
+  const requiresPhoto = context.policy.requireLivePhotoShift || requiresLiveness;
+  const acceptablePhoto = photo && (!requiresLiveness || photo.liveness?.verified);
 
   const fetchGps = useCallback(async () => {
     setGpsLoading(true);
@@ -187,10 +191,16 @@ export function ShiftPunchFlow({
     setStep("confirm");
   };
 
+  const handlePhotoConfirmed = (result: LiveCameraCaptureResult & { liveness?: LivenessReport }) => {
+    setPhoto(result);
+    nonceRef.current ??= generateRequestNonce();
+    setStep("confirm");
+  };
+
   const handleConfirmSubmit = async () => {
     if (!selectedEvent || !gps) return;
     if (requiresQr && !qrToken) return;
-    if (requiresPhoto && !photo) return;
+    if (requiresPhoto && !acceptablePhoto) return;
 
     const requestNonce = nonceRef.current ?? generateRequestNonce();
     nonceRef.current = requestNonce;
@@ -209,6 +219,7 @@ export function ShiftPunchFlow({
           requestNonce,
           qrToken: requiresQr ? qrToken : null,
           photoCapturedAtIso: photo?.capturedAtIso ?? null,
+          ...(requiresLiveness && photo?.liveness ? { liveness: photo.liveness } : {}),
         },
         photo?.blob,
       );
@@ -240,7 +251,7 @@ export function ShiftPunchFlow({
     { key: "gps", label: "2. Ubicación" },
     ...(requiresQr ? [{ key: "qr" as const, label: "3. QR Sede" }] : []),
     ...(requiresPhoto
-      ? [{ key: "photo" as const, label: `${requiresQr ? "4" : "3"}. Foto en vivo` }]
+        ? [{ key: "photo" as const, label: `${requiresQr ? "4" : "3"}. ${requiresLiveness ? "Prueba de vida" : "Foto en vivo"}` }]
       : []),
     {
       key: "confirm",
@@ -434,12 +445,14 @@ export function ShiftPunchFlow({
 
       {step === "photo" && (
         <div className="pn-step-body">
-          <h2>Selfie en vivo requerida</h2>
+          <h2>{requiresLiveness ? "Prueba de vida requerida" : "Selfie en vivo requerida"}</h2>
           <p className="small-muted">
-            Tu política de jornada requiere capturar una fotografía en vivo al marcar.
+            {requiresLiveness
+              ? "Sigue el reto en la cámara. La fotografía se tomará automáticamente al completarlo."
+              : "Tu política de jornada requiere capturar una fotografía en vivo al marcar."}
           </p>
 
-          {photo ? (
+          {acceptablePhoto ? (
             <div className="pn-info" role="status">
               <Icon name="check_circle" size={18} />
               <span>Fotografía en vivo lista para enviar.</span>
@@ -447,20 +460,21 @@ export function ShiftPunchFlow({
                 Tomar otra
               </Button>
             </div>
+          ) : requiresLiveness ? (
+            <LivenessCameraCapture
+              onConfirm={handlePhotoConfirmed}
+              onCancel={() => setStep(requiresQr ? "qr" : "gps")}
+            />
           ) : (
             <LiveCameraCapture
               initialFacingMode="user"
               title="Fotografía de jornada"
-              onConfirm={(result) => {
-                setPhoto(result);
-                nonceRef.current ??= generateRequestNonce();
-                setStep("confirm");
-              }}
+              onConfirm={handlePhotoConfirmed}
               onCancel={() => setStep(requiresQr ? "qr" : "gps")}
             />
           )}
 
-          {photo && (
+          {acceptablePhoto && (
             <div className="pn-step-actions">
               <Button secondary onClick={() => setStep(requiresQr ? "qr" : "gps")}>
                 <Icon name="arrow_back" size={17} /> Atrás
@@ -503,7 +517,7 @@ export function ShiftPunchFlow({
             {requiresPhoto && (
               <>
                 <dt>Fotografía</dt>
-                <dd>{photo ? "Capturada en vivo" : "Pendiente"}</dd>
+                <dd>{acceptablePhoto ? (requiresLiveness ? "Reto completado en cámara" : "Capturada en vivo") : "Pendiente"}</dd>
               </>
             )}
           </dl>
