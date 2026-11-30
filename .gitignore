@@ -13,6 +13,7 @@ __v0_jsx-dev-runtime.ts
 node_modules
 .next/
 dist/
+/public/mediapipe/vision-*/
 .DS_Store
 # Firma de release (no versionar nunca)
 keystore.properties

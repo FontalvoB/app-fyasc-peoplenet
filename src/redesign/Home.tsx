@@ -1,5 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  getAttendanceContext,
+  type AttendanceContextDto,
+} from "../lib/attendance-api";
+import { EVENT_LABELS, formatIsoDateTime } from "./attendance/attendance-helpers";
 import {
   Icon,
   Badge,
@@ -9,6 +14,7 @@ import {
   LoadingNote,
 } from "./shared";
 import { ProgressRing } from "./Charts";
+import { performanceEvaluationEnabled } from "../lib/feature-flags";
 import {
   useApi,
   useEmployeeIndicators,
@@ -125,7 +131,9 @@ export function Home() {
   );
 
   // Períodos activos de evaluación (CTA real).
-  const evalPeriods = useApi<EvalPeriod[]>("/evaluations/periods");
+  const evalPeriods = useApi<EvalPeriod[]>("/evaluations/periods", {
+    enabled: performanceEvaluationEnabled,
+  });
   const activePeriod =
     evalPeriods.state.data?.find((p) => p.isActive === true) ?? null;
 
@@ -136,6 +144,29 @@ export function Home() {
   const solStats = useApi<SolicitudNovedadStatsResponse>(
     "/solicitudes/stats?scope=propias",
   );
+
+  // Resumen compacto de asistencia del día (degrada limpiamente si el endpoint no responde 200).
+  const [attendanceCtx, setAttendanceCtx] = useState<AttendanceContextDto | null>(null);
+  const [attendanceLoaded, setAttendanceLoaded] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getAttendanceContext(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setAttendanceCtx(data);
+      })
+      .catch(() => {
+        // Degradación limpia en Home si el módulo aún no responde 200 o el usuario no tiene permiso.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAttendanceLoaded(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const latestTodayPunch = attendanceCtx?.todayRecords?.length
+    ? attendanceCtx.todayRecords[attendanceCtx.todayRecords.length - 1]
+    : null;
 
   // Documentos corporativos + confirmaciones del usuario (consultas M5).
   const documents = useApi<CorporateDocumentDTO[]>("/corporate-documents", {
@@ -287,7 +318,7 @@ export function Home() {
           <span className="hero-orbit orbit-one" aria-hidden="true" />
           <span className="hero-orbit orbit-two" aria-hidden="true" />
         </section>
-        {evalPeriods.state.status === "error" ? (
+        {performanceEvaluationEnabled && (evalPeriods.state.status === "error" ? (
           <section className="pn-focus">
             <div className="focus-top">
               <span>
@@ -368,7 +399,7 @@ export function Home() {
             </p>
             <span className="focus-bottom">Evaluación no disponible</span>
           </div>
-        )}
+        ))}
       </div>
       <div className="pn-stats">
         <Link to="/dashboard/kpis" className="pn-stat">
@@ -440,7 +471,7 @@ export function Home() {
                   : "Mantente al día con tu organización"}
           </span>
         </Link>
-        <Link to="/dashboard/evaluations" className="pn-stat">
+        {performanceEvaluationEnabled && <Link to="/dashboard/evaluations" className="pn-stat">
           <div>
             <span className="stat-icon stat-3">
               <Icon name="target" />
@@ -461,8 +492,33 @@ export function Home() {
                   ? `Período ${activePeriod.name ?? "sin dato"}`
                   : "Sin período activo"}
           </span>
-        </Link>
+        </Link>}
       </div>
+      <section className="pn-panel pn-home-attendance" aria-label="Estado de asistencia hoy">
+        <div className="pn-home-attendance-info">
+          <span className="stat-icon stat-0">
+            <Icon name="fingerprint" />
+          </span>
+          <div>
+            <span className="pn-eyebrow">ASISTENCIA HOY</span>
+            <strong>Estado de asistencia hoy</strong>
+            <p>
+              {!attendanceLoaded
+                ? "Consultando tu estado de jornada…"
+                : !attendanceCtx
+                  ? "Consulta tus marcaciones y visitas de campo."
+                  : !attendanceCtx.consent?.accepted
+                    ? "Autorización de privacidad pendiente para registrar marcaciones."
+                    : latestTodayPunch
+                      ? `Última marca: ${EVENT_LABELS[latestTodayPunch.eventType]} · ${formatIsoDateTime(latestTodayPunch.serverTimestamp)}`
+                      : "Pendiente por registrar tu entrada de hoy."}
+            </p>
+          </div>
+        </div>
+        <Link className="pn-button secondary" to="/dashboard/attendance">
+          <Icon name="fingerprint" size={18} /> Ir a Asistencia
+        </Link>
+      </section>
       <div className="pn-section-heading">
         <div>
           <h2>¿Qué necesitas hacer hoy?</h2>
@@ -579,7 +635,7 @@ export function Home() {
             </div>
             <Icon name="calendar_month" />
           </div>
-          {activePeriod ? (
+          {performanceEvaluationEnabled && (activePeriod ? (
             (() => {
               const dateParts = shortDateParts(activePeriod.endDate);
               return (
@@ -603,7 +659,7 @@ export function Home() {
             <p className="pn-info">
               Sin períodos de evaluación activos por ahora.
             </p>
-          )}
+          ))}
           <Link className="agenda-cta" to="/dashboard/requests/new">
             <Icon name="add_circle" size={19} /> Planea algo para ti{" "}
             <Icon name="arrow_forward" size={17} />

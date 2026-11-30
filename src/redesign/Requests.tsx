@@ -82,6 +82,11 @@ const TIPO_OPTIONS: ReadonlyArray<{
     icon: "medical_services",
   },
   { value: "INCAPACIDAD", label: "Incapacidad", icon: "health_and_safety" },
+  {
+    value: "NOVEDAD_ASISTENCIA",
+    label: "Novedad de asistencia",
+    icon: "fingerprint",
+  },
   { value: "OTRO", label: "Otro", icon: "more_horiz" },
 ];
 
@@ -617,8 +622,37 @@ function SolicitudDetail({
  */
 export function RequestForm() {
   const history = useHistory();
+  const location = useLocation();
 
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const initialQuery = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    const rawTipo = params.get("tipo");
+    const validTipo = TIPO_OPTIONS.find((option) => option.value === rawTipo)?.value;
+    const rawRecordId = params.get("attendanceRecordId");
+    const parsedRecordId = rawRecordId ? Number(rawRecordId) : NaN;
+    return {
+      tipo: validTipo,
+      asistencia: params.get("asistencia") === "true",
+      attendanceRecordId:
+        Number.isInteger(parsedRecordId) && parsedRecordId > 0 ? parsedRecordId : null,
+    };
+  }, [location.search]);
+  const attendanceMode = initialQuery.asistencia;
+  const returnPath = attendanceMode ? "/dashboard/attendance?tab=novedades" : "/dashboard/requests";
+
+  const [form, setForm] = useState<FormState>(() => ({
+    ...EMPTY_FORM,
+    tipo: initialQuery.tipo ?? EMPTY_FORM.tipo,
+    fechaDesde:
+      initialQuery.tipo === "NOVEDAD_ASISTENCIA"
+        ? new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+            .toISOString()
+            .slice(0, 10)
+        : EMPTY_FORM.fechaDesde,
+  }));
+  const [attendanceRecordId, setAttendanceRecordId] = useState<number | null>(
+    initialQuery.attendanceRecordId,
+  );
   const [touchedEmpresa, setTouchedEmpresa] = useState(false);
   const [touchedAprobador, setTouchedAprobador] = useState(false);
   const [fileError, setFileError] = useState("");
@@ -630,6 +664,11 @@ export function RequestForm() {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<SolicitudNovedadResponse | null>(null);
+  const usesAttendanceReasons = attendanceMode || form.tipo === "NOVEDAD_ASISTENCIA";
+  const attendanceReasons = useApi<{ id: number; descripcion: string; tipoSolicitud: TipoSolicitudNovedad }[]>(
+    usesAttendanceReasons ? "/solicitudes/causales/asistencia" : null,
+  );
+  const reasonOptions = attendanceReasons.state.data?.filter((reason) => reason.tipoSolicitud === form.tipo) ?? [];
 
   // Prefill real del colaborador (snapshot del backend).
   const me = useApi<EmpleadoAutenticadoResponse>("/solicitudes/me");
@@ -657,6 +696,20 @@ export function RequestForm() {
       ? [suggestion, ...options]
       : options;
   }, [aprobadores.state.data, sugerido.state.data]);
+
+  // Sincroniza query params si el usuario navega a /requests/new con ?tipo=...
+  useEffect(() => {
+    if (initialQuery.tipo) {
+      setForm((prev) => ({
+        ...prev,
+        tipo: initialQuery.tipo ?? prev.tipo,
+        fechaDesde:
+          prev.fechaDesde ||
+          (initialQuery.tipo === "NOVEDAD_ASISTENCIA" ? todayIso() : ""),
+      }));
+    }
+    setAttendanceRecordId(initialQuery.attendanceRecordId);
+  }, [initialQuery]);
 
   // Prefill de empresa del /me solo si el usuario no eligió una.
   useEffect(() => {
@@ -734,6 +787,9 @@ export function RequestForm() {
   /** Validación espejo de las reglas del SolicitudNovedadService. */
   function validate(): string {
     if (!form.descripcion.trim()) return "La descripción es obligatoria.";
+    if (usesAttendanceReasons && !reasonOptions.some((reason) => reason.descripcion === form.subtipo)) {
+      return "Selecciona un motivo de asistencia válido.";
+    }
     if (form.subtipo.trim().length > 120) {
       return "El subtipo admite máximo 120 caracteres.";
     }
@@ -799,6 +855,8 @@ export function RequestForm() {
         aprobadorId: Number(form.aprobadorId),
         aprobadorNombre: aprobador?.nombre ?? null,
         aprobadorCargo: aprobador?.cargo ?? null,
+        attendanceRecordId:
+          form.tipo === "NOVEDAD_ASISTENCIA" ? attendanceRecordId : null,
         documentos: attaches,
       };
       const response = await createSolicitud(payload);
@@ -819,7 +877,7 @@ export function RequestForm() {
 
   return (
     <>
-      <Link className="pn-back" to="/dashboard/requests">
+      <Link className="pn-back" to={returnPath}>
         <Icon name="arrow_back" size={17} /> Volver a mis solicitudes
       </Link>
       <PageHero
@@ -837,14 +895,20 @@ export function RequestForm() {
             </div>
           </div>
           <div className="request-types">
-            {TIPO_OPTIONS.map((option) => (
+            {TIPO_OPTIONS.filter((option) => !attendanceMode
+              || option.value === "NOVEDAD_ASISTENCIA" || option.value === "INCAPACIDAD").map((option) => (
               <button
                 type="button"
                 aria-pressed={form.tipo === option.value}
                 className={form.tipo === option.value ? "selected" : ""}
                 key={option.value}
                 onClick={() =>
-                  setForm((prev) => ({ ...prev, tipo: option.value }))
+                  setForm((prev) => ({
+                    ...prev,
+                    tipo: option.value,
+                    subtipo: prev.tipo !== option.value && (usesAttendanceReasons || option.value === "NOVEDAD_ASISTENCIA")
+                      ? "" : prev.subtipo,
+                  }))
                 }
               >
                 <Icon name={option.icon} />
@@ -856,7 +920,28 @@ export function RequestForm() {
             ))}
           </div>
           <div className="form-two">
-            <label>
+            {usesAttendanceReasons ? (
+              <label>
+                Motivo de asistencia
+                <select value={form.subtipo} onChange={(e) => update("subtipo", e.target.value)} required>
+                  <option value="">Selecciona un motivo</option>
+                  {reasonOptions.map((reason) => (
+                    <option key={reason.id} value={reason.descripcion}>{reason.descripcion}</option>
+                  ))}
+                </select>
+                {attendanceReasons.state.status === "loading" && <LoadingNote label="Cargando motivos…" />}
+                {attendanceReasons.state.status === "error" && (
+                  <SectionError
+                    error={attendanceReasons.state.error ?? "No se pudieron cargar los motivos."}
+                    restricted={attendanceReasons.state.errorStatus === 403}
+                    onRetry={attendanceReasons.reload}
+                  />
+                )}
+                {attendanceReasons.state.status === "success" && !reasonOptions.length && (
+                  <small>No hay motivos disponibles para este tipo.</small>
+                )}
+              </label>
+            ) : <label>
               Subtipo (opcional)
               <input
                 type="text"
@@ -865,7 +950,7 @@ export function RequestForm() {
                 value={form.subtipo}
                 onChange={(e) => update("subtipo", e.target.value)}
               />
-            </label>
+            </label>}
             <label>
               Duración en días
               <input
@@ -904,7 +989,7 @@ export function RequestForm() {
               Fecha de inicio
               <input
                 type="date"
-                min={today}
+                min={usesAttendanceReasons ? undefined : today}
                 required
                 value={form.fechaDesde}
                 onChange={(e) => {
@@ -924,12 +1009,23 @@ export function RequestForm() {
               Fecha de finalización
               <input
                 type="date"
-                min={form.fechaDesde || today}
+                min={
+                  form.fechaDesde ||
+                  (usesAttendanceReasons ? undefined : today)
+                }
                 value={form.fechaHasta}
                 onChange={(e) => update("fechaHasta", e.target.value)}
               />
             </label>
           </div>
+          {form.tipo === "NOVEDAD_ASISTENCIA" && attendanceRecordId != null && (
+            <p className="pn-info" role="status">
+              <Icon name="fingerprint" size={16} />
+              <span>
+                Solicitud vinculada a la marcación de asistencia #{attendanceRecordId}.
+              </span>
+            </p>
+          )}
           {TIPOS_CON_HORAS.includes(form.tipo) && (
             <div className="form-two">
               <label>
@@ -1094,7 +1190,7 @@ export function RequestForm() {
             </p>
           )}
           <div className="form-actions">
-            <Link to="/dashboard/requests">Cancelar</Link>
+            <Link to={returnPath}>Cancelar</Link>
             <Button
               type="submit"
               disabled={
@@ -1143,7 +1239,7 @@ export function RequestForm() {
       {created && (
         <Modal
           title="Solicitud radicada"
-          close={() => history.push("/dashboard/requests")}
+          close={() => history.push(returnPath)}
         >
           <Badge>
             {created.estado != null
@@ -1169,10 +1265,10 @@ export function RequestForm() {
                 ? ESTADO_SOLICITUD_LABELS[created.estado]
                 : "sin dato"}
             </strong>
-            . Podrás seguirla en "Permisos y solicitudes".
+            . Podrás seguirla en {attendanceMode ? "Novedades de asistencia" : "Permisos y solicitudes"}.
           </div>
-          <Button onClick={() => history.push("/dashboard/requests")}>
-            Ver mis solicitudes <Icon name="arrow_forward" size={18} />
+          <Button onClick={() => history.push(returnPath)}>
+            {attendanceMode ? "Ver mis novedades" : "Ver mis solicitudes"} <Icon name="arrow_forward" size={18} />
           </Button>
         </Modal>
       )}
@@ -1218,6 +1314,7 @@ const TIPOS_CON_HORAS: ReadonlyArray<TipoSolicitudNovedad> = [
   "PERMISO",
   "LICENCIA",
   "CITACION_MEDICA",
+  "NOVEDAD_ASISTENCIA",
 ];
 /** Duración en días solo para estos tipos. */
 const TIPOS_CON_DIAS: ReadonlyArray<TipoSolicitudNovedad> = [

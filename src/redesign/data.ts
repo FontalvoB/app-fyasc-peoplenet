@@ -1,12 +1,15 @@
+import { performanceEvaluationEnabled } from "../lib/feature-flags";
+
 export const nav = [
   ["", "space_dashboard", "Resumen"],
+  ["attendance", "fingerprint", "Asistencia"],
   ["kpis", "monitoring", "Mis indicadores"],
   ["requests", "event_available", "Permisos y solicitudes"],
   ["documents", "folder_open", "Documentos"],
   ["team", "account_tree", "Nuestro equipo"],
   ["evaluations", "target", "Evaluaciones"],
   ["certificates", "workspace_premium", "Certificados"],
-];
+].filter(([path]) => performanceEvaluationEnabled || path !== "evaluations");
 
 export const people = [
   ["Álvaro Méndez", "Gerente de Operaciones", "Operaciones", "AM"],
