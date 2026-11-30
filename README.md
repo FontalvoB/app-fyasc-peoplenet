@@ -37,6 +37,13 @@ npm run icons:generate  # regenera íconos PWA desde el isotipo (requiere sharp)
 Despliegue en IIS / Windows Server (`app.fyasc.com.co`, reverse proxy `/api` →
 kpis-ms, sin CORS ni preflight del WAF): **`deploy/DEPLOY-PWA-WINDOWS-SERVER.md`**.
 
+### Prueba de vida en marcaciones de jornada
+
+El reto se ejecuta en el dispositivo y solo se activa si la política de jornada lo exige. El video no se envía: la marcación adjunta una foto y el resultado del reto. El resultado no certifica la identidad.
+
+- Los comandos de desarrollo y build ejecutan `npm run prepare:liveness`: copian el WASM del paquete MediaPipe fijado a `public/mediapipe/` y validan el checksum del [modelo oficial Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker#models). No se usa CDN en tiempo de ejecución.
+- El despliegue requiere HTTPS y el `deploy/web.config` actualizado para habilitar cámara y ubicación del mismo origen y servir `.wasm` y `.task`. Si GPU y CPU no están disponibles, el reto obligatorio no se omite.
+
 ## App nativa con Capacitor
 
 Para compilar en iOS o Android:

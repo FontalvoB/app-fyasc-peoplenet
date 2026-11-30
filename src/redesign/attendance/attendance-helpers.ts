@@ -54,6 +54,8 @@ export const CHECK_LABELS: Record<CheckKey, string> = {
   LIVE_PHOTO: "Fotografía en vivo",
   DYNAMIC_QR: "QR dinámico",
   REQUEST_INTEGRITY: "Integridad de solicitud",
+  AUTHORIZED_DEVICE: "Dispositivo autorizado",
+  LIVENESS: "Prueba de vida activa",
 };
 
 export const CHECK_OUTCOME_LABELS: Record<CheckOutcome, string> = {
